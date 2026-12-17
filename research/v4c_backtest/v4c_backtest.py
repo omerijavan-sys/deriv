@@ -50,7 +50,10 @@ def rsi(vals, n=14):
 
 def backtest(bars, start_balance=10.0, stake_frac=0.25, stake_cap=None, stake_min=0.0,
              cost_rt=0.0, sl=0.02, trail_start=0.035, trail=0.01, cooldown_s=4*3600,
-             rsi_low=35, rsi_cross=40, ema_n=200, rsi_n=14):
+             rsi_low=35, rsi_cross=40, ema_n=200, rsi_n=14, trade_from=0, lev=1.0):
+    # lev>1 models a Deriv Multiplier: PnL = stake*lev*return, commission on notional,
+    # loss capped at the stake (stop-out when price moves -1/lev against you).
+    eff_sl = min(sl, 1.0 / lev) if lev > 1 else sl
     closes = [b[4] for b in bars]
     E, R = ema(closes, ema_n), rsi(closes, rsi_n)
     bal = start_balance; trades = []; equity = []
@@ -67,9 +70,9 @@ def backtest(bars, start_balance=10.0, stake_frac=0.25, stake_cap=None, stake_mi
             if o <= stop: exit_px = o                      # gapped through stop
             elif l <= stop: exit_px = stop
             if exit_px is not None:
-                gross = pos["stake"] * (exit_px / pos["entry"] - 1)
-                fee = pos["stake"] * cost_rt
-                pnl = gross - fee
+                gross = pos["stake"] * lev * (exit_px / pos["entry"] - 1)
+                fee = pos["stake"] * lev * cost_rt
+                pnl = max(gross, -pos["stake"]) - fee
                 bal += pnl
                 trades.append(dict(entry_t=pos["t"], exit_t=t, entry=pos["entry"], exit=exit_px,
                                    stake=pos["stake"], pnl=pnl, ret=pnl / pos["stake"],
@@ -81,24 +84,24 @@ def backtest(bars, start_balance=10.0, stake_frac=0.25, stake_cap=None, stake_mi
                 pos["peak"] = max(pos["peak"], h)
                 if pos["peak"] >= pos["entry"] * (1 + trail_start): pos["trail_on"] = True
         # mark-to-market equity at close
-        mtm = bal + (pos["stake"] * (c / pos["entry"] - 1) - pos["stake"] * cost_rt / 2 if pos else 0)
+        mtm = bal + (max(pos["stake"] * lev * (c / pos["entry"] - 1), -pos["stake"]) - pos["stake"] * lev * cost_rt / 2 if pos else 0)
         equity.append((t, mtm))
         # --- signal on close of bar i, fill next bar open ---
         if R[i] is not None and R[i] < rsi_low: armed = True
         if (pos is None and armed and i + 1 < len(bars) and R[i-1] is not None
-                and R[i-1] <= rsi_cross < R[i] and c > E[i]):
+                and R[i-1] <= rsi_cross < R[i] and c > E[i] and t >= trade_from):
             stake = bal * stake_frac
             if stake_cap is not None: stake = min(stake, stake_cap)
             if stake < stake_min or stake <= 0:
                 skipped_min += 1; armed = False; continue
             nt, no = bars[i+1][0], bars[i+1][1]
             if nt < cooldown_until: continue
-            pos = dict(t=nt, i=i+1, entry=no, stake=stake, stop=no * (1 - sl), peak=no, trail_on=False)
+            pos = dict(t=nt, i=i+1, entry=no, stake=stake, stop=no * (1 - eff_sl), peak=no, trail_on=False)
             armed = False
     # close any open position at last close
     if pos is not None:
         t, c = bars[-1][0], bars[-1][4]
-        pnl = pos["stake"] * (c / pos["entry"] - 1) - pos["stake"] * cost_rt
+        pnl = max(pos["stake"] * lev * (c / pos["entry"] - 1), -pos["stake"]) - pos["stake"] * lev * cost_rt
         bal += pnl
         trades.append(dict(entry_t=pos["t"], exit_t=t, entry=pos["entry"], exit=c, stake=pos["stake"],
                            pnl=pnl, ret=pnl / pos["stake"], reason="end", bars=len(bars) - 1 - pos["i"]))
@@ -111,9 +114,10 @@ def max_dd(equity):
         peak = max(peak, v); dd = max(dd, (peak - v) / peak if peak > 0 else 0)
     return dd
 
-def summarize(name, bars, res, start_balance, cost_rt):
+def summarize(name, bars, res, start_balance, cost_rt, trade_from=0):
     tr = res["trades"]; wins = [x for x in tr if x["pnl"] > 0]; losses = [x for x in tr if x["pnl"] <= 0]
-    fi = res["first_idx"]
+    fi = max(res["first_idx"], next(i for i, b in enumerate(bars) if b[0] >= trade_from))
+    res = dict(res, equity=[e for e in res["equity"] if e[0] >= bars[fi][0]] or res["equity"])
     bh_px0, bh_px1 = bars[fi][1], bars[-1][4]
     bh_ret = bh_px1 / bh_px0 - 1 - cost_rt
     bh_eq = [(b[0], start_balance * b[4] / bh_px0) for b in bars[fi:]]

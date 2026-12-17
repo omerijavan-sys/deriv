@@ -24,3 +24,18 @@ Deriv Multipliers charge commission on the leveraged notional. MT5 synthetics ch
   Expectancy is +0.04% ± 0.03% of stake per trade at zero cost, which is zero within error, and negative at 0.1% cost.
   Annual return from luck alone ranges about -7.5% to +8.6% (5th to 95th percentile).
   So a single real year of R_75 that shows a profit within that range is not evidence of an edge.
+
+## Gold results (Yahoo GC=F futures as a proxy for Deriv XAUUSD spot)
+Run with `python3 fetch_yahoo.py ...` (see `gold_run.py` for windows), then `python3 gold_run.py`.
+$10 balance, 25% stake, unlevered. Costs are round trip on notional.
+
+| window | trades | win % | ret 0% | ret 0.05% | ret 0.10% | max DD % | worst loss (% stake) | buy&hold % |
+|---|---|---|---|---|---|---|---|---|
+| 1h last 365d (2025-12-17..2026-12-17) | 14 | 43 | +1.48 | +1.31 | +1.13 | 2.86 | -2.00 | -14.7 |
+| 1h 2024-12-17..2025-12-17 | 26 | 54 | +5.60 | +5.26 | +4.92 | 3.56 | -2.00 | +62.5 |
+| 1h 2024-08..2024-12 (earliest hourly) | 10 | 40 | -0.15 | -0.27 | -0.40 | 1.66 | -2.00 | +6.8 |
+| 1d 2023-2024 bull (daily approximation) | 4 | 75 | +3.19 | +3.14 | +3.08 | 0.86 | -2.00 | +44.2 |
+
+Multiplier check, $3.80 balance, stake min(25%, $1), last 365d at 0.1% cost:
+x1 +1.1%, x10 +9.9% (DD 25%), x50 +24.6% (DD 71%), x100 +348% (DD 49%, 17 trades), x200 -66%.
+The swings across multipliers point to noise in a small sample, not a stable edge.
